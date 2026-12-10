@@ -24,7 +24,12 @@
 
 $ExportPath = "C:\AD-User-Monitoring"
 
+# Set the name of the OU containing the monitored OU hierarchy.
+$RootOUName = "CPB_Users"
+
 $HeadOfficeName = "Head Office"
+
+$UserGroupsName = "User Groups"
 
 $BranchContainerName = "Branches"
 
@@ -113,6 +118,7 @@ function Get-OUInformation {
     $Location = "Other"
     $Branch = ""
     $OUDepartment = ""
+    $OUCategory = "Other"
 
     if ($OUList.Count -gt 0) {
         $MainOU = $OUList[0]
@@ -122,19 +128,46 @@ function Get-OUInformation {
         $SubOU = $OUList[1]
     }
 
-    # Head Office structure:
-    #
-    # Head Office
-    #   IT Department
-    #   HR Department
-    #   Finance Department
+    $RootOUIndex = -1
+    if (-not [string]::IsNullOrWhiteSpace($RootOUName)) {
+        for ($Index = 0; $Index -lt $OUList.Count; $Index++) {
+            if ($OUList[$Index] -ieq $RootOUName) {
+                $RootOUIndex = $Index
+                break
+            }
+        }
+    }
 
-    if ($MainOU -ieq $HeadOfficeName) {
+    $CategoryIndex = if ($RootOUIndex -ge 0) {
+        $RootOUIndex + 1
+    } else {
+        0
+    }
 
+    $CategoryName = ""
+    if ($CategoryIndex -lt $OUList.Count) {
+        $CategoryName = $OUList[$CategoryIndex]
+    }
+
+    # Classify OUs below the configured root, while retaining support for
+    # legacy domains where the category OUs are directly under the domain.
+    if ($CategoryName -ieq $HeadOfficeName) {
+
+        $OUCategory = $HeadOfficeName
         $Location = "Head Office"
 
-        if ($OUList.Count -gt 1) {
-            $OUDepartment = $SubOU
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+            $OUDepartment = $OUList[$CategoryIndex + 1]
+        }
+    }
+
+    elseif ($CategoryName -ieq $UserGroupsName) {
+
+        $OUCategory = $UserGroupsName
+        $Location = "User Groups"
+
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+            $OUDepartment = $OUList[$OUList.Count - 1]
         }
     }
 
@@ -149,33 +182,42 @@ function Get-OUInformation {
     #       IT Department
     #       Finance Department
 
-    elseif ($MainOU -ieq $BranchContainerName) {
+    elseif ($CategoryName -ieq $BranchContainerName) {
 
-        if ($OUList.Count -gt 1) {
+        $OUCategory = $BranchContainerName
 
-            $Branch = $SubOU
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+
+            $Branch = $OUList[$CategoryIndex + 1]
 
             $Location = $Branch
 
         } else {
 
-            $Location = "Other"
+            $Location = "Branch"
         }
 
-        if ($OUList.Count -gt 2) {
-            $OUDepartment = $OUList[2]
+        if ($OUList.Count -gt ($CategoryIndex + 2)) {
+            $OUDepartment = $OUList[$CategoryIndex + 2]
         }
     }
 
     # Other OU structures
 
+    elseif (-not [string]::IsNullOrWhiteSpace($CategoryName)) {
+
+        # Preserve unconfigured OU branches using their actual AD names.
+        $OUCategory = $CategoryName
+        $Location = $CategoryName
+
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+            $OUDepartment = $OUList[$CategoryIndex + 1]
+        }
+    }
+
     else {
 
         $Location = "Other"
-
-        if ($OUList.Count -gt 1) {
-            $OUDepartment = $SubOU
-        }
     }
 
     [PSCustomObject]@{
@@ -187,6 +229,8 @@ function Get-OUInformation {
         Location = $Location
 
         Branch = $Branch
+
+        OUCategory = $OUCategory
 
         Department = $OUDepartment
 
@@ -363,6 +407,8 @@ $Report = @(
 
             SubOU = $OUInfo.SubOU
 
+            OUCategory = $OUInfo.OUCategory
+
             FullOUPath = $OUInfo.FullOUPath
 
             DistinguishedName = $User.DistinguishedName
@@ -410,11 +456,13 @@ $Summary = @(
     }
 
     [PSCustomObject]@{
+        Category = "User Groups Users"
+        Count = @($Report | Where-Object Location -eq "User Groups").Count
+    }
+
+    [PSCustomObject]@{
         Category = "Branch Users"
-        Count = @($Report | Where-Object {
-            $_.Location -ne "Head Office" -and
-            $_.Location -ne "Other"
-        }).Count
+        Count = @($Report | Where-Object OUCategory -eq $BranchContainerName).Count
     }
 
     [PSCustomObject]@{
@@ -474,13 +522,21 @@ $Report |
         -Append
 
 $Report |
-    Where-Object {
-        $_.Location -ne "Head Office" -and
-        $_.Location -ne "Other"
-    } |
+    Where-Object OUCategory -eq $BranchContainerName |
     Export-Excel `
         -Path $ExcelFile `
         -WorksheetName "Branches" `
+        -AutoSize `
+        -AutoFilter `
+        -FreezeTopRow `
+        -BoldTopRow `
+        -Append
+
+$Report |
+    Where-Object Location -eq "User Groups" |
+    Export-Excel `
+        -Path $ExcelFile `
+        -WorksheetName "User Groups" `
         -AutoSize `
         -AutoFilter `
         -FreezeTopRow `

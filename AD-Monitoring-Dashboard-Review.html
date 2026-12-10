@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Active Directory User Monitoring — Review</title>
+<style>
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    padding: 25px;
+    font-family: Arial, sans-serif;
+    background: #f4f6fa;
+    color: #202938;
+}
+.container { max-width: 1500px; margin: auto; }
+.header {
+    background: #172554;
+    color: white;
+    padding: 25px;
+    border-radius: 12px;
+    margin-bottom: 25px;
+}
+.header h1 { margin: 0 0 10px; }
+.header p { margin: 8px 0; }
+.demo-label {
+    display: inline-block;
+    padding: 5px 9px;
+    border-radius: 20px;
+    background: #dbeafe;
+    color: #1e3a8a;
+    font-size: 12px;
+    font-weight: bold;
+}
+.cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 15px;
+    margin-bottom: 25px;
+}
+.card {
+    background: white;
+    padding: 20px;
+    border-radius: 10px;
+    box-shadow: 0 2px 8px #0000000d;
+}
+.card h3 { color: #64748b; font-size: 14px; }
+.card p { font-size: 28px; font-weight: bold; margin: 10px 0 0; }
+.panel {
+    background: white;
+    padding: 20px;
+    border-radius: 10px;
+    margin-bottom: 20px;
+}
+.filters {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+}
+input, select {
+    padding: 11px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    min-width: 180px;
+}
+.table-wrapper { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; min-width: 1100px; }
+th, td {
+    text-align: left;
+    padding: 12px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 13px;
+}
+th { background: #f1f5f9; position: sticky; top: 0; }
+tr:hover { background: #f8fafc; }
+.badge {
+    padding: 5px 9px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: bold;
+}
+.enabled { background: #dcfce7; color: #166534; }
+.disabled { background: #fee2e2; color: #991b1b; }
+.footer { text-align: center; color: #64748b; padding: 20px; }
+@media (max-width: 600px) {
+    body { padding: 12px; }
+    .header, .panel { padding: 16px; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>Active Directory Monitoring</h1>
+        <p>Employee, Department and Branch Verification Dashboard</p>
+        <p><span class="demo-label">STATIC REVIEW DATA — NOT LIVE AD DATA</span></p>
+        <p>Generated: <span id="generated"></span></p>
+    </div>
+
+    <div class="cards">
+        <div class="card"><h3>Total Users</h3><p id="total">0</p></div>
+        <div class="card"><h3>Head Office</h3><p id="headOffice">0</p></div>
+        <div class="card"><h3>User Groups</h3><p id="userGroups">0</p></div>
+        <div class="card"><h3>Branches</h3><p id="branches">0</p></div>
+        <div class="card"><h3>Other OU</h3><p id="other">0</p></div>
+        <div class="card"><h3>Enabled</h3><p id="enabled">0</p></div>
+        <div class="card"><h3>Disabled</h3><p id="disabled">0</p></div>
+    </div>
+
+    <div class="panel">
+        <h2>Employee Monitoring</h2>
+        <div class="filters">
+            <input type="text" id="search" placeholder="Search username or employee..." aria-label="Search users">
+            <select id="location" aria-label="Filter by location">
+                <option value="">All Locations</option>
+            </select>
+            <select id="ouPath" aria-label="Filter by OU path">
+                <option value="">All OU Paths</option>
+            </select>
+            <select id="department" aria-label="Filter by department">
+                <option value="">All Departments</option>
+            </select>
+            <select id="status" aria-label="Filter by account status">
+                <option value="">All Account Status</option>
+                <option value="Enabled">Enabled</option>
+                <option value="Disabled">Disabled</option>
+            </select>
+        </div>
+        <div class="table-wrapper">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Username</th>
+                        <th>Full Name</th>
+                        <th>Location</th>
+                        <th>Department</th>
+                        <th>Job Title</th>
+                        <th>Email</th>
+                        <th>Manager</th>
+                        <th>Account Status</th>
+                        <th>Last Logon</th>
+                        <th>OU Path</th>
+                    </tr>
+                </thead>
+                <tbody id="userTable"></tbody>
+            </table>
+        </div>
+        <p id="resultCount" aria-live="polite"></p>
+    </div>
+
+    <div class="footer">Active Directory User Monitoring System · Review page uses fictional data only</div>
+</div>
+
+<script id="data" type="application/json">
+[
+  {
+    "Username": "a.sokha",
+    "FullName": "Sokha Chan",
+    "Location": "Head Office",
+    "MainOU": "CPB_Users",
+    "OUCategory": "Head Office",
+    "Department": "Human Resources",
+    "JobTitle": "HR Manager",
+    "Email": "sokha.chan@example.test",
+    "Manager": "Dara Meas",
+    "AccountStatus": "Enabled",
+    "LastLogon": "2026-12-09 08:42",
+    "FullOUPath": "CPB_Users / HEAD OFFICE / Human Resources"
+  },
+  {
+    "Username": "d.meas",
+    "FullName": "Dara Meas",
+    "Location": "Head Office",
+    "MainOU": "CPB_Users",
+    "OUCategory": "Head Office",
+    "Department": "Finance",
+    "JobTitle": "Finance Director",
+    "Email": "dara.meas@example.test",
+    "Manager": "",
+    "AccountStatus": "Enabled",
+    "LastLogon": "2026-12-10 09:15",
+    "FullOUPath": "CPB_Users / HEAD OFFICE / Finance"
+  },
+  {
+    "Username": "v.sophea",
+    "FullName": "Sophea Vann",
+    "Location": "Phnom Penh",
+    "MainOU": "CPB_Users",
+    "OUCategory": "Branches",
+    "Department": "Information Technology",
+    "JobTitle": "Systems Analyst",
+    "Email": "sophea.vann@example.test",
+    "Manager": "Dara Meas",
+    "AccountStatus": "Enabled",
+    "LastLogon": "2026-12-08 16:27",
+    "FullOUPath": "CPB_Users / BRANCHES / Phnom Penh / Information Technology"
+  },
+  {
+    "Username": "r.raksmey",
+    "FullName": "Raksmey Roeung",
+    "Location": "Siem Reap",
+    "MainOU": "CPB_Users",
+    "OUCategory": "Branches",
+    "Department": "Operations",
+    "JobTitle": "Branch Coordinator",
+    "Email": "raksmey.roeung@example.test",
+    "Manager": "Dara Meas",
+    "AccountStatus": "Enabled",
+    "LastLogon": "2026-12-07 11:03",
+    "FullOUPath": "CPB_Users / BRANCHES / Siem Reap / Operations"
+  },
+  {
+    "Username": "n.sok",
+    "FullName": "Sok Nary",
+    "Location": "Battambang",
+    "MainOU": "CPB_Users",
+    "OUCategory": "Branches",
+    "Department": "Sales",
+    "JobTitle": "Sales Associate",
+    "Email": "nary.sok@example.test",
+    "Manager": "Raksmey Roeung",
+    "AccountStatus": "Disabled",
+    "LastLogon": "2026-06-15 14:36",
+    "FullOUPath": "CPB_Users / BRANCHES / Battambang / Sales"
+  },
+  {
+    "Username": "group.reader",
+    "FullName": "Jordan Sample",
+    "Location": "User Groups",
+    "MainOU": "CPB_Users",
+    "OUCategory": "User Groups",
+    "Department": "Admin_Dept",
+    "JobTitle": "Group Administrator",
+    "Email": "jordan.sample@example.test",
+    "Manager": "Dara Meas",
+    "AccountStatus": "Enabled",
+    "LastLogon": "2026-12-10 10:20",
+    "FullOUPath": "CPB_Users / User Groups / CPB_Group / Admin_Dept"
+  },
+  {
+    "Username": "review.user",
+    "FullName": "Morgan Lee & Review",
+    "Location": "Review Accounts",
+    "MainOU": "CPB_Users",
+    "OUCategory": "Review Accounts",
+    "Department": "R&D",
+    "JobTitle": "",
+    "Email": "review.user@example.test",
+    "Manager": "",
+    "AccountStatus": "Disabled",
+    "LastLogon": "",
+    "FullOUPath": "CPB_Users / Review Accounts / R&D"
+  },
+  {
+    "Username": "root.user",
+    "FullName": "Casey Root",
+    "Location": "Other",
+    "MainOU": "CPB_Users",
+    "OUCategory": "Other",
+    "Department": "",
+    "JobTitle": "",
+    "Email": "casey.root@example.test",
+    "Manager": "",
+    "AccountStatus": "Enabled",
+    "LastLogon": "2026-12-10 08:00",
+    "FullOUPath": "CPB_Users"
+  }
+]
+</script>
+<script>
+const users = JSON.parse(document.getElementById("data").textContent);
+
+document.getElementById("generated").textContent = new Date().toLocaleString();
+
+const count = fn => users.filter(fn).length;
+document.getElementById("total").textContent = users.length;
+document.getElementById("headOffice").textContent = count(u => u.Location === "Head Office");
+document.getElementById("userGroups").textContent = count(u => u.Location === "User Groups");
+document.getElementById("branches").textContent = count(u => u.OUCategory === "Branches");
+document.getElementById("other").textContent = count(u => u.Location === "Other");
+document.getElementById("enabled").textContent = count(u => u.AccountStatus === "Enabled");
+document.getElementById("disabled").textContent = count(u => u.AccountStatus === "Disabled");
+
+const locationSelect = document.getElementById("location");
+const ouPathSelect = document.getElementById("ouPath");
+const departmentSelect = document.getElementById("department");
+[...new Set(users.map(u => u.Location).filter(Boolean))].sort().forEach(value => {
+    locationSelect.add(new Option(value, value));
+});
+[...new Set(users.map(u => u.Department).filter(Boolean))].sort().forEach(value => {
+    departmentSelect.add(new Option(value, value));
+});
+
+const ouPaths = new Set();
+users.forEach(user => {
+    let path = "";
+    String(user.FullOUPath || "").split(" / ").filter(Boolean).forEach(part => {
+        path = path ? `${path} / ${part}` : part;
+        ouPaths.add(path);
+    });
+});
+[...ouPaths].sort().forEach(value => {
+    ouPathSelect.add(new Option(value, value));
+});
+
+function render() {
+    const search = document.getElementById("search").value.toLowerCase();
+    const location = locationSelect.value;
+    const ouPath = ouPathSelect.value;
+    const department = departmentSelect.value;
+    const status = document.getElementById("status").value;
+    const filtered = users.filter(u => {
+        const matchesSearch = (u.Username || "").toLowerCase().includes(search) ||
+            (u.FullName || "").toLowerCase().includes(search) ||
+            (u.Email || "").toLowerCase().includes(search);
+        const userOUPath = u.FullOUPath || "";
+        const matchesOUPath = !ouPath || userOUPath === ouPath ||
+            userOUPath.startsWith(ouPath + " / ");
+        return matchesSearch && (!location || u.Location === location) &&
+            matchesOUPath &&
+            (!department || u.Department === department) &&
+            (!status || u.AccountStatus === status);
+    });
+
+    document.getElementById("userTable").innerHTML = filtered.map(u => {
+        const safe = value => String(value ?? "").replace(/[&<>"']/g, c => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        }[c]));
+        const badge = u.AccountStatus === "Enabled" ? "enabled" : "disabled";
+        return `<tr>
+            <td>${safe(u.Username)}</td>
+            <td>${safe(u.FullName)}</td>
+            <td>${safe(u.Location)}</td>
+            <td>${safe(u.Department)}</td>
+            <td>${safe(u.JobTitle)}</td>
+            <td>${safe(u.Email)}</td>
+            <td>${safe(u.Manager)}</td>
+            <td><span class="badge ${badge}">${safe(u.AccountStatus)}</span></td>
+            <td>${safe(u.LastLogon)}</td>
+            <td>${safe(u.FullOUPath)}</td>
+        </tr>`;
+    }).join("");
+    document.getElementById("resultCount").textContent =
+        `Showing ${filtered.length} of ${users.length} users`;
+}
+
+document.querySelectorAll("input, select").forEach(element => {
+    element.addEventListener("input", render);
+    element.addEventListener("change", render);
+});
+render();
+</script>
+</body>
+</html>

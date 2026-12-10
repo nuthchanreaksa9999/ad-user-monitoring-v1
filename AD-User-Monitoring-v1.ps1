@@ -21,11 +21,17 @@ Import-Module ActiveDirectory -ErrorAction Stop
 
 $ExportPath = "C:\AD-User-Monitoring"
 
+# Set the name of the OU containing the monitored OU hierarchy.
+$RootOUName = "CPB_Users"
+
 # Set the name of your main branch container OU.
 $BranchContainerName = "Branches"
 
 # Set the name of your Head Office OU.
 $HeadOfficeName = "Head Office"
+
+# Set the name of your User Groups OU.
+$UserGroupsName = "User Groups"
 
 # Optional Excel support.
 $UseExcel = $true
@@ -44,8 +50,13 @@ $ExcelAvailable = $false
 
 if ($UseExcel) {
     if (Get-Module -ListAvailable -Name ImportExcel) {
-        Import-Module ImportExcel -ErrorAction SilentlyContinue
-        $ExcelAvailable = $true
+        try {
+            Import-Module ImportExcel -ErrorAction Stop
+            Get-Command Export-Excel -ErrorAction Stop | Out-Null
+            $ExcelAvailable = $true
+        } catch {
+            Write-Warning "ImportExcel could not be loaded; Excel exports will be skipped. $($_.Exception.Message)"
+        }
     }
 }
 
@@ -91,8 +102,10 @@ function Get-OUInformation {
 
     $MainOU = ""
     $SubOU = ""
-    $Location = ""
+    $Location = "Other"
     $Department = ""
+    $Branch = ""
+    $OUCategory = "Other"
 
     if ($OUList.Count -gt 0) {
         $MainOU = $OUList[0]
@@ -102,36 +115,79 @@ function Get-OUInformation {
         $SubOU = $OUList[1]
     }
 
-    # Identify the location using actual OU names.
-    if ($MainOU -ieq $HeadOfficeName) {
+    $RootOUIndex = -1
+    if (-not [string]::IsNullOrWhiteSpace($RootOUName)) {
+        for ($Index = 0; $Index -lt $OUList.Count; $Index++) {
+            if ($OUList[$Index] -ieq $RootOUName) {
+                $RootOUIndex = $Index
+                break
+            }
+        }
+    }
 
+    $CategoryIndex = if ($RootOUIndex -ge 0) {
+        $RootOUIndex + 1
+    } else {
+        0
+    }
+
+    $CategoryName = ""
+    if ($CategoryIndex -lt $OUList.Count) {
+        $CategoryName = $OUList[$CategoryIndex]
+    }
+
+    # Classify OUs below the configured root, while retaining support for
+    # legacy domains where the category OUs are directly under the domain.
+    if ($CategoryName -ieq $HeadOfficeName) {
+
+        $OUCategory = $HeadOfficeName
         $Location = "Head Office"
 
-        if ($OUList.Count -gt 1) {
-            $Department = $SubOU
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+            $Department = $OUList[$CategoryIndex + 1]
         }
 
     }
-    elseif ($MainOU -ieq $BranchContainerName) {
+    elseif ($CategoryName -ieq $UserGroupsName) {
 
-        $Location = "Branch"
+        $OUCategory = $UserGroupsName
+        $Location = "User Groups"
 
-        if ($OUList.Count -gt 1) {
-            $Location = $SubOU
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+            $Department = $OUList[$OUList.Count - 1]
         }
 
-        if ($OUList.Count -gt 2) {
-            $Department = $OUList[2]
+    }
+    elseif ($CategoryName -ieq $BranchContainerName) {
+
+        $OUCategory = $BranchContainerName
+
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+            $Branch = $OUList[$CategoryIndex + 1]
+            $Location = $Branch
+        } else {
+            $Location = "Branch"
+        }
+
+        if ($OUList.Count -gt ($CategoryIndex + 2)) {
+            $Department = $OUList[$CategoryIndex + 2]
+        }
+
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($CategoryName)) {
+
+        # Preserve unconfigured OU branches using their actual AD names.
+        $OUCategory = $CategoryName
+        $Location = $CategoryName
+
+        if ($OUList.Count -gt ($CategoryIndex + 1)) {
+            $Department = $OUList[$CategoryIndex + 1]
         }
 
     }
     else {
 
         $Location = "Other"
-
-        if ($OUList.Count -gt 1) {
-            $Department = $SubOU
-        }
     }
 
     [PSCustomObject]@{
@@ -139,6 +195,8 @@ function Get-OUInformation {
         MainOU     = $MainOU
         SubOU      = $SubOU
         Location   = $Location
+        Branch     = $Branch
+        OUCategory = $OUCategory
         Department = $Department
         FullOUPath = ($OUList -join " / ")
     }
@@ -168,7 +226,7 @@ $Properties = @(
     "DistinguishedName"
 )
 
-$Users = Get-ADUser -Filter * -Properties $Properties
+$Users = @(Get-ADUser -Filter * -Properties $Properties -ErrorAction Stop)
 
 Write-Host "[INFO] Found $($Users.Count) AD users." -ForegroundColor Green
 
@@ -235,6 +293,8 @@ $Report = foreach ($User in $Users) {
         MainOU = $OUInfo.MainOU
 
         SubOU = $OUInfo.SubOU
+
+        OUCategory = $OUInfo.OUCategory
 
         Office = $User.Office
 
@@ -352,10 +412,21 @@ if ($ExcelAvailable) {
             -Append
 
     $Report |
-        Where-Object { $_.Location -ne "Head Office" } |
+        Where-Object {
+            $_.OUCategory -ne $HeadOfficeName -and
+            $_.OUCategory -ne $UserGroupsName
+        } |
         Export-Excel `
             -Path "$ReportRoot\AD-User-Monitoring.xlsx" `
             -WorksheetName "Branches and Other" `
+            -AutoSize `
+            -Append
+
+    $Report |
+        Where-Object { $_.Location -eq "User Groups" } |
+        Export-Excel `
+            -Path "$ReportRoot\AD-User-Monitoring.xlsx" `
+            -WorksheetName "User Groups" `
             -AutoSize `
             -Append
 }
@@ -363,8 +434,11 @@ if ($ExcelAvailable) {
 # ================= HTML DASHBOARD =========================
 
 $Json = ConvertTo-Json -InputObject @($Report) -Depth 5
+$BranchContainerJson = ConvertTo-Json -InputObject $BranchContainerName -Compress
 
-$JsonEncoded = [System.Net.WebUtility]::HtmlEncode($Json)
+# Keep the JSON valid inside the raw-text script element and prevent
+# embedded data from terminating that element.
+$Json = $Json.Replace('<', '\u003c')
 
 $Html = @'
 <!DOCTYPE html>
@@ -528,6 +602,11 @@ tr:hover {
     </div>
 
     <div class="card">
+        <h3>User Groups</h3>
+        <p id="userGroups">0</p>
+    </div>
+
+    <div class="card">
         <h3>Branches</h3>
         <p id="branches">0</p>
     </div>
@@ -563,6 +642,10 @@ tr:hover {
 
     <select id="location">
         <option value="">All Locations</option>
+    </select>
+
+    <select id="ouPath">
+        <option value="">All OU Paths</option>
     </select>
 
     <select id="department">
@@ -615,6 +698,7 @@ tr:hover {
 <script>
 
 const users = JSON.parse(document.getElementById("data").textContent);
+const branchContainerName = __BRANCH_CONTAINER__;
 
 document.getElementById("generated").textContent =
     new Date().toLocaleString();
@@ -627,8 +711,11 @@ document.getElementById("total").textContent = total;
 document.getElementById("headOffice").textContent =
     count(u => u.Location === "Head Office");
 
+document.getElementById("userGroups").textContent =
+    count(u => u.Location === "User Groups");
+
 document.getElementById("branches").textContent =
-    count(u => u.Location !== "Head Office" && u.Location !== "Other");
+    count(u => u.OUCategory === branchContainerName);
 
 document.getElementById("other").textContent =
     count(u => u.Location === "Other");
@@ -640,6 +727,7 @@ document.getElementById("disabled").textContent =
     count(u => u.AccountStatus === "Disabled");
 
 const locationSelect = document.getElementById("location");
+const ouPathSelect = document.getElementById("ouPath");
 const departmentSelect = document.getElementById("department");
 
 [...new Set(users.map(u => u.Location))].sort().forEach(value => {
@@ -650,10 +738,24 @@ const departmentSelect = document.getElementById("department");
     departmentSelect.add(new Option(value, value));
 });
 
+const ouPaths = new Set();
+users.forEach(user => {
+    let path = "";
+    String(user.FullOUPath || "").split(" / ").filter(Boolean).forEach(part => {
+        path = path ? `${path} / ${part}` : part;
+        ouPaths.add(path);
+    });
+});
+
+[...ouPaths].sort().forEach(value => {
+    ouPathSelect.add(new Option(value, value));
+});
+
 function render() {
 
     const search = document.getElementById("search").value.toLowerCase();
     const location = locationSelect.value;
+    const ouPath = ouPathSelect.value;
     const department = departmentSelect.value;
     const status = document.getElementById("status").value;
 
@@ -664,8 +766,13 @@ function render() {
             (u.FullName || "").toLowerCase().includes(search) ||
             (u.Email || "").toLowerCase().includes(search);
 
+        const userOUPath = u.FullOUPath || "";
+        const matchesOUPath = !ouPath || userOUPath === ouPath ||
+            userOUPath.startsWith(ouPath + " / ");
+
         return matchesSearch &&
             (!location || u.Location === location) &&
+            matchesOUPath &&
             (!department || u.Department === department) &&
             (!status || u.AccountStatus === status);
     });
@@ -724,7 +831,8 @@ render();
 </html>
 '@
 
-$Html = $Html.Replace("__DATA__", $JsonEncoded)
+$Html = $Html.Replace("__BRANCH_CONTAINER__", $BranchContainerJson)
+$Html = $Html.Replace("__DATA__", $Json)
 
 $Html |
     Set-Content "$ReportRoot\AD-Monitoring-Dashboard.html" -Encoding UTF8
@@ -752,7 +860,8 @@ Write-Host "============================================" -ForegroundColor Green
 
 Write-Host "Total Users      : $($Report.Count)"
 Write-Host "Head Office      : $(($Report | Where-Object Location -eq 'Head Office').Count)"
-Write-Host "Branches         : $(($Report | Where-Object Location -notin @('Head Office','Other')).Count)"
+Write-Host "User Groups      : $(($Report | Where-Object Location -eq 'User Groups').Count)"
+Write-Host "Branches         : $(($Report | Where-Object { $_.OUCategory -eq $BranchContainerName }).Count)"
 Write-Host "Other OU         : $(($Report | Where-Object Location -eq 'Other').Count)"
 Write-Host "Excel Available  : $ExcelAvailable"
 Write-Host "Output           : $ReportRoot"
